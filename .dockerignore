@@ -5,3 +5,4 @@ tests/
 **/.env
 **/.env.*
 class29.env
+catalog/

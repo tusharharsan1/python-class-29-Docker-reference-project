@@ -1,0 +1,66 @@
+# The whole try-it-yourself in one file: MySQL, Redis, the catalog and the gateway.
+# The user service stays on the laptop, on port 8001.
+# Type the database password first, so that it is never written in a file:
+#   read -rs MYSQL_PASSWORD && export MYSQL_PASSWORD
+name: class29
+
+services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_PASSWORD:?type it first with read -rs MYSQL_PASSWORD}
+      MYSQL_DATABASE: shopnest
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-p${MYSQL_PASSWORD}"]
+      interval: 3s
+      retries: 30
+
+  redis:
+    image: redis:8
+
+  migrate:  # the catalog image, run once to make the tables, and then it stops
+    image: shopnest-catalog:v1
+    build: ./catalog
+    command: ["/venv/bin/alembic", "upgrade", "head"]
+    environment: &catalog-settings  # a name for this list, so that the catalog below can use it again
+      SUPPLIER_BASE_URL: https://dummyjson.com
+      GROQ_API_KEY: any-value
+      DATABASE_URL: mysql+asyncmy://root:${MYSQL_PASSWORD}@mysql:3306/shopnest
+      REDIS_URL: redis://redis:6379/0
+      USER_SERVICE_URL: http://host.docker.internal:8001
+      AUTH_JWKS_URL: http://host.docker.internal:8001/.well-known/jwks.json
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+  catalog:
+    image: shopnest-catalog:v1
+    build: ./catalog
+    environment:
+      <<: *catalog-settings  # the same list as migrate, plus one more line
+      UVICORN_HOST: 0.0.0.0
+    ports:
+      - "127.0.0.1:18000:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_started
+
+  gateway:
+    image: shopnest-gateway:v1
+    build: .
+    environment:
+      UVICORN_HOST: 0.0.0.0
+      CATALOG_COPIES: http://catalog:8000
+      USERS_COPIES: http://host.docker.internal:8001
+    ports:
+      - "127.0.0.1:18080:8080"
+    depends_on:
+      - catalog
+
+volumes:
+  mysql-data:

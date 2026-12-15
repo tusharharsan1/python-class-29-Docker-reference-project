@@ -1,0 +1,74 @@
+# Try it yourself: fill in the six blanks (___) and start the whole thing with one command.
+# Each blank has a hint just above it. The answer is compose.finished.yaml, so look there only at the end.
+# MySQL, Redis, the catalog and the gateway in one file.
+# The user service stays on the laptop, on port 8001.
+# Type the database password first, so that it is never written in a file:
+#   read -rs MYSQL_PASSWORD && export MYSQL_PASSWORD
+name: class29
+
+services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_PASSWORD:?type it first with read -rs MYSQL_PASSWORD}
+      MYSQL_DATABASE: shopnest
+    volumes:
+      # Blank 1: the name of the volume, from the list at the end of this file, so that the data stays after a restart
+      - ___:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-p${MYSQL_PASSWORD}"]
+      interval: 3s
+      retries: 30
+
+  redis:
+    image: redis:8
+
+  migrate:  # the catalog image, run once to make the tables, and then it stops
+    image: shopnest-catalog:v1
+    build: ./catalog
+    command: ["/venv/bin/alembic", "upgrade", "head"]
+    environment: &catalog-settings  # a name for this list, so that the catalog below can use it again
+      SUPPLIER_BASE_URL: https://dummyjson.com
+      GROQ_API_KEY: any-value
+      # Blank 2: inside a container, localhost is the container itself. Use the name of the MySQL service.
+      DATABASE_URL: mysql+asyncmy://root:${MYSQL_PASSWORD}@___:3306/shopnest
+      # Blank 3: the same idea for Redis
+      REDIS_URL: redis://___:6379/0
+      USER_SERVICE_URL: http://host.docker.internal:8001
+      AUTH_JWKS_URL: http://host.docker.internal:8001/.well-known/jwks.json
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+  catalog:
+    image: shopnest-catalog:v1
+    build: ./catalog
+    environment:
+      <<: *catalog-settings  # the same list as migrate, plus one more line
+      UVICORN_HOST: 0.0.0.0
+    ports:
+      - "127.0.0.1:18000:8000"
+    depends_on:
+      migrate:
+        # Blank 4: start the catalog only after the tables are made and migrate has finished well
+        condition: ___
+      redis:
+        condition: service_started
+
+  gateway:
+    image: shopnest-gateway:v1
+    build: .
+    environment:
+      UVICORN_HOST: 0.0.0.0
+      # Blank 5: the gateway finds the catalog by its service name
+      CATALOG_COPIES: http://___:8000
+      USERS_COPIES: http://host.docker.internal:8001
+    ports:
+      # Blank 6: the left number is the laptop, the right number is the port the gateway listens on inside
+      - "127.0.0.1:18080:___"
+    depends_on:
+      - catalog
+
+volumes:
+  mysql-data:
